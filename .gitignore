@@ -4,6 +4,10 @@
 # Środowisko wirtualne i pliki Pythona
 .venv/
 __pycache__/
+*.py[cod]
+
+# Zależności Node.js
+node_modules/
 
 # Pliki generowane przez skrypty
 *.wav
