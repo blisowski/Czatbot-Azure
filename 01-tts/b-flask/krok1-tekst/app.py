@@ -18,6 +18,7 @@ speech_config = speechsdk.SpeechConfig(
 )
 speech_config.speech_synthesis_voice_name = "pl-PL-AgnieszkaNeural"
 
+
 def synthesize(text: str) -> bytes:
     """Zamienia tekst na mowę i zwraca plik WAV jako bajty."""
     # audio_config=None: nie zapisujemy pliku ani nie gramy na głośniku,
@@ -27,6 +28,7 @@ def synthesize(text: str) -> bytes:
     if result.reason != speechsdk.ResultReason.SynthesizingAudioCompleted:
         raise RuntimeError(result.cancellation_details.error_details)
     return result.audio_data
+
 
 @app.route("/", methods=["GET", "POST"])
 def index():
@@ -38,6 +40,7 @@ def index():
         # Dźwięk wkładamy prosto do strony jako data URL (base64).
         audio_b64 = base64.b64encode(wav).decode("ascii")
     return render_template("index.html", text=text, audio_b64=audio_b64)
+
 
 if __name__ == "__main__":
     app.run(debug=True)
