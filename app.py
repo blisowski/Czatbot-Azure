@@ -1,4 +1,4 @@
-"""Krok 2: pełny czatbot głosowy (STT -> LLM -> TTS)."""
+"""Czatbot głosowy (STT -> LLM -> TTS) z historią rozmów w Azure Cosmos DB."""
 import base64
 import os
 import time
@@ -7,6 +7,7 @@ import uuid
 from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template, request, session
 
+from history_store import delete_history, load_history, save_history
 from llm import ask
 from speech_service import read_wav, recognize, synthesize
 
@@ -26,22 +27,19 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # maks. 10 MB nagrania
 app.secret_key = os.environ["FLASK_SECRET_KEY"]
 
-# Historie rozmów w pamięci serwera (jak w module 03, krok C3).
-conversations: dict[str, list[dict]] = {}
 
-
-def get_history() -> list[dict]:
+def get_conversation_id() -> str:
+    """Identyfikator rozmowy z ciasteczka sesji; nowy, jeśli go jeszcze nie ma."""
     conversation_id = session.get("conversation_id")
-    if conversation_id not in conversations:
+    if not conversation_id:
         conversation_id = str(uuid.uuid4())
         session["conversation_id"] = conversation_id
-        conversations[conversation_id] = []
-    return conversations[conversation_id]
+    return conversation_id
 
 
 @app.route("/")
 def index():
-    return render_template("index.html", history=get_history())
+    return render_template("index.html", history=load_history(get_conversation_id()))
 
 
 @app.route("/api/voice-chat", methods=["POST"])
@@ -62,17 +60,15 @@ def voice_chat():
         return jsonify(error="Nie rozpoznano mowy. Spróbuj powiedzieć coś wyraźniej."), 400
 
     # 2. Tekst -> odpowiedź modelu (z historią rozmowy)
-    history = get_history()
+    conversation_id = get_conversation_id()
+    history = load_history(conversation_id)  # odczyt z Cosmos DB
     history.append({"role": "user", "content": question})
     del history[:-MAX_HISTORY]
     start = time.perf_counter()
-    try:
-        answer = ask([{"role": "system", "content": SYSTEM_PROMPT}] + history)
-    except Exception:
-        history.pop()
-        raise
+    answer = ask([{"role": "system", "content": SYSTEM_PROMPT}] + history)
     timings["llm"] = round((time.perf_counter() - start) * 1000)
     history.append({"role": "assistant", "content": answer})
+    save_history(conversation_id, history)  # zapis do Cosmos DB
 
     # 3. Odpowiedź -> mowa (Azure AI Speech)
     start = time.perf_counter()
@@ -91,37 +87,11 @@ def voice_chat():
 
 @app.route("/api/reset", methods=["POST"])
 def reset():
-    conversations.pop(session.pop("conversation_id", None), None)
+    conversation_id = session.pop("conversation_id", None)
+    if conversation_id:
+        delete_history(conversation_id)
     return jsonify(ok=True)
 
-@app.route("/health", methods=["GET"])
-def health():
-    provider = os.getenv("LLM_PROVIDER", "").strip().lower()
-
-    required_vars = ["SPEECH_KEY", "FLASK_SECRET_KEY"]
-
-    if provider == "azure":
-        required_vars += [
-            "AZURE_OPENAI_ENDPOINT",
-            "AZURE_OPENAI_API_KEY",
-            "AZURE_OPENAI_DEPLOYMENT"
-        ]
-    elif provider == "gemini":
-        required_vars += ["GEMINI_API_KEY"]
-
-    result = {
-        var: bool(os.getenv(var, "").strip())
-        for var in required_vars
-    }
-
-    result["LLM_PROVIDER"] = provider
-
-    is_healthy = (
-        provider in ("azure", "gemini")
-        and all(result[var] for var in required_vars)
-    )
-
-    return jsonify(result), 200 if is_healthy else 503
 
 if __name__ == "__main__":
     app.run(debug=True)
