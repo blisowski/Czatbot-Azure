@@ -10,6 +10,7 @@ from flask import Flask, jsonify, render_template, request, session
 from history_store import delete_history, load_history, save_history
 from llm import ask
 from speech_service import read_wav, recognize, synthesize
+from datetime import datetime, timezone
 
 load_dotenv()
 
@@ -59,15 +60,17 @@ def voice_chat():
     if not question:
         return jsonify(error="Nie rozpoznano mowy. Spróbuj powiedzieć coś wyraźniej."), 400
 
+    currentDate = datetime.now(timezone.utc).isoformat()
+
     # 2. Tekst -> odpowiedź modelu (z historią rozmowy)
     conversation_id = get_conversation_id()
     history = load_history(conversation_id)  # odczyt z Cosmos DB
-    history.append({"role": "user", "content": question})
+    history.append({"role": "user", "content": question, "updated ": currentDate})
     del history[:-MAX_HISTORY]
     start = time.perf_counter()
     answer = ask([{"role": "system", "content": SYSTEM_PROMPT}] + history)
     timings["llm"] = round((time.perf_counter() - start) * 1000)
-    history.append({"role": "assistant", "content": answer})
+    history.append({"role": "assistant", "content": answer, "updated ": currentDate})
     save_history(conversation_id, history)  # zapis do Cosmos DB
 
     # 3. Odpowiedź -> mowa (Azure AI Speech)
